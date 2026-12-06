@@ -15,7 +15,39 @@ import {
   Search,
   CheckCircle2,
   Sparkles,
+  CodeXml,
+  Lock,
+  Database,
+  Gauge,
+  TestTube2,
 } from "lucide-react";
+
+const REPO_URL = "https://github.com/RobertsOpemipo/News-Central-Task-Website";
+
+const stack = ["Next.js 16 (App Router)", "React 19", "TypeScript", "Supabase Auth", "PostgreSQL", "Drizzle ORM", "Zod", "Tailwind CSS v4", "Framer Motion", "Vitest", "Vercel"];
+
+const engineering = [
+  {
+    icon: Lock,
+    title: "Role-based access, enforced server-side",
+    body: "Reporters, desk leads and managing editors get different powers. One set of pure permission rules drives both the UI and every server action, and is covered by unit tests.",
+  },
+  {
+    icon: Database,
+    title: "Locked-down database",
+    body: "Row Level Security blocks Supabase's public Data API entirely; all reads and writes go through validated server actions. Profiles are bound to immutable auth IDs, not emails.",
+  },
+  {
+    icon: Gauge,
+    title: "Serverless-safe rate limiting",
+    body: "Login, registration and every mutation are throttled with an atomic Postgres counter that works across all serverless instances, not an in-memory map.",
+  },
+  {
+    icon: TestTube2,
+    title: "Tested and continuously checked",
+    body: "Vitest unit tests plus integration tests against a real Postgres run in GitHub Actions on every push, alongside lint, type-check and a production build.",
+  },
+];
 
 const transitions = {
   spring: { type: "spring" as const, stiffness: 380, damping: 30 },
@@ -83,6 +115,9 @@ export default function LandingPage() {
             </a>
             <a href="#workflow" className="hover:text-white transition-colors">
               Workflow
+            </a>
+            <a href="#engineering" className="hover:text-white transition-colors">
+              Engineering
             </a>
           </div>
 
@@ -155,12 +190,21 @@ export default function LandingPage() {
               <ArrowUpRight className="w-4 h-4" />
             </Link>
             <Link
-              href="/dashboard/schedule"
+              href="/login"
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-white/[0.04] border border-white/[0.08] text-white/80 font-medium text-xs hover:bg-white/[0.08] transition-all"
             >
-              <Calendar className="w-3.5 h-3.5 text-blue-400" />
-              <span>Explore Master Schedule</span>
+              <Sparkles className="w-3.5 h-3.5 text-blue-400" />
+              <span>Try a Demo Role</span>
             </Link>
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-full bg-white/[0.04] border border-white/[0.08] text-white/80 font-medium text-xs hover:bg-white/[0.08] transition-all"
+            >
+              <CodeXml className="w-3.5 h-3.5" />
+              <span>View Source</span>
+            </a>
           </motion.div>
         </section>
 
@@ -456,6 +500,47 @@ export default function LandingPage() {
           </div>
         </section>
 
+        {/* How it's built */}
+        <section id="engineering" className="space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-white/[0.08]">
+            <div>
+              <p className="text-xs font-mono uppercase tracking-widest text-blue-400">Under the hood</p>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-white mt-1">
+                How it&apos;s built.
+              </h2>
+            </div>
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs text-white/50 hover:text-white font-mono inline-flex items-center gap-1.5"
+            >
+              <CodeXml className="w-3.5 h-3.5" /> Read the code &amp; architecture notes
+            </a>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {engineering.map(({ icon: Icon, title, body }) => (
+              <div key={title} className="p-6 rounded-3xl border border-white/[0.07] bg-white/[0.02] space-y-2.5">
+                <Icon className="w-5 h-5 text-blue-400" />
+                <h3 className="text-sm font-semibold text-white">{title}</h3>
+                <p className="text-xs text-white/50 leading-relaxed">{body}</p>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {stack.map((item) => (
+              <span
+                key={item}
+                className="px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px] font-mono text-white/60"
+              >
+                {item}
+              </span>
+            ))}
+          </div>
+        </section>
+
         {/* Minimal Bottom Banner */}
         <section className="text-center py-12 border-t border-white/[0.08] space-y-6">
           <div className="w-10 h-10 rounded-2xl bg-white text-black flex items-center justify-center mx-auto shadow-lg shadow-white/10">
@@ -477,8 +562,20 @@ export default function LandingPage() {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-white/[0.06] py-6 px-4 sm:px-8 text-center text-xs font-mono text-white/30">
-        TaskDeck Newsroom OS • Broadcast Telecast Integrity & Clearance
+      <footer className="border-t border-white/[0.06] py-6 px-4 sm:px-8 text-center text-xs font-mono text-white/30 space-y-1">
+        <p>TaskDeck Newsroom OS • Broadcast Telecast Integrity & Clearance</p>
+        <p>
+          A portfolio project by{" "}
+          <a
+            href="https://github.com/RobertsOpemipo"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-white/50 hover:text-white underline underline-offset-2"
+          >
+            @RobertsOpemipo
+          </a>{" "}
+          · Demo data is fictional and resets nightly.
+        </p>
       </footer>
     </div>
   );
