@@ -49,3 +49,7 @@ create table if not exists public.rate_limits (
 );
 
 commit;
+
+-- Never expose this table through Supabase's public Data API.
+alter table public.rate_limits enable row level security;
+revoke all on table public.rate_limits from anon, authenticated;
