@@ -7,7 +7,6 @@ import {
   X,
   Send,
   FileCheck2,
-  AlertCircle,
   Loader2,
   CheckCircle2,
   XCircle,

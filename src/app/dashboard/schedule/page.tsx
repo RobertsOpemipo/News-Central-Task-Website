@@ -2,12 +2,12 @@
 import { db } from "@/db";
 import { tasks, units, users } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
+import { canRescheduleTask } from "@/lib/permissions";
 import { BroadcastScheduleGrid, type ScheduledTask } from "@/app/dashboard/BroadcastScheduleGrid";
 
 export default async function SchedulePage() {
-  const currentUser = await getCurrentUser();
-  const isAdmin = currentUser?.role === "ADMIN";
+  const currentUser = await requireUser();
 
   const allTasks: ScheduledTask[] = await db
     .select({
@@ -36,7 +36,7 @@ export default async function SchedulePage() {
         </p>
       </div>
 
-      <BroadcastScheduleGrid tasks={allTasks} isAdmin={isAdmin} />
+      <BroadcastScheduleGrid tasks={allTasks} isAdmin={canRescheduleTask(currentUser)} />
     </div>
   );
 }

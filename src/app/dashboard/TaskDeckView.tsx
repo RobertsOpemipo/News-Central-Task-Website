@@ -10,6 +10,13 @@ import { EditTaskModal } from "@/app/dashboard/EditTaskModal";
 import { deleteTask } from "@/app/actions/tasks";
 import { getTodayDayOfWeek } from "@/lib/date-utils";
 import {
+  canDeleteTask,
+  canFileTask,
+  canManageAnyTasks,
+  canManageUnit,
+  type Actor,
+} from "@/lib/permissions";
+import {
   CheckSquare,
   Calendar,
   User,
@@ -26,9 +33,10 @@ export interface TaskItem {
   status: StatusType;
   loggedSummary: string | null;
   loggedAt: Date | null;
+  unitId: string;
   unitName: string;
+  assignedToId: string | null;
   assigneeName: string | null;
-  assigneeEmail: string | null;
 }
 
 export interface OptionItem {
@@ -41,7 +49,7 @@ interface TaskDeckViewProps {
   currentDay: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun" | string;
   availableUnits?: OptionItem[];
   availableUsers?: OptionItem[];
-  isAdmin?: boolean;
+  viewer: Actor;
 }
 
 const DAYS_OF_WEEK: Array<"Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"> = [
@@ -59,8 +67,10 @@ export function TaskDeckView({
   currentDay,
   availableUnits = [],
   availableUsers = [],
-  isAdmin = false,
+  viewer,
 }: TaskDeckViewProps) {
+  const canAssign = canManageAnyTasks(viewer) && availableUnits.length > 0;
+  const canDelete = canDeleteTask(viewer);
   const router = useRouter();
   const searchParams = useSearchParams();
   const actualToday = getTodayDayOfWeek();
@@ -113,7 +123,7 @@ export function TaskDeckView({
 
         {/* Action Controls: Modal & Day Selector */}
         <div className="flex flex-wrap items-center gap-2">
-          {isAdmin && (
+          {canAssign && (
             <AssignTaskModal
               units={availableUnits}
               users={availableUsers}
@@ -212,7 +222,7 @@ export function TaskDeckView({
             <CheckSquare className="w-7 h-7 text-slate-300 mx-auto mb-1.5" />
             <p className="text-xs font-semibold text-slate-600">No news packages scheduled for {currentDay}</p>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              {isAdmin
+              {canAssign
                 ? 'Use "Assign Story" above to schedule a package.'
                 : "No packages have been dispatched for this cycle."}
             </p>
@@ -264,7 +274,7 @@ export function TaskDeckView({
                     <StatusBadge status={task.status} />
                   </div>
 
-                  {task.status !== "COMPLETED" && (
+                  {canFileTask(viewer, task) && (
                     <button
                       onClick={() => setSelectedTaskForLog(task)}
                       className="px-2.5 py-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 bg-blue-50/70 hover:bg-blue-100 rounded-xl border border-blue-200 transition-colors"
@@ -273,8 +283,9 @@ export function TaskDeckView({
                     </button>
                   )}
 
-                  {isAdmin && (
+                  {(canManageUnit(viewer, task.unitId) || canDelete) && (
                     <div className="flex items-center gap-1">
+                      {canManageUnit(viewer, task.unitId) && (
                       <button
                         onClick={() => setEditingTask(task)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
@@ -282,7 +293,9 @@ export function TaskDeckView({
                       >
                         <Edit2 className="w-3.5 h-3.5" />
                       </button>
+                      )}
 
+                      {canDelete && (
                       <button
                         disabled={isPending && isDeletingId === task.id}
                         onClick={() => handleDelete(task.id)}
@@ -291,6 +304,7 @@ export function TaskDeckView({
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -322,8 +336,8 @@ export function TaskDeckView({
             title: editingTask.title,
             description: editingTask.description,
             dayOfWeek: editingTask.dayOfWeek,
-            unitId: availableUnits.find((u) => u.name === editingTask.unitName)?.id,
-            assignedToId: availableUsers.find((u) => u.name === editingTask.assigneeName)?.id,
+            unitId: editingTask.unitId,
+            assignedToId: editingTask.assignedToId,
           }}
           units={availableUnits}
           users={availableUsers}

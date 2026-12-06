@@ -5,7 +5,16 @@ import { db } from "@/db";
 import { tasks, units, users } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { getCurrentUser, type CurrentUserProfile } from "@/lib/auth";
+import { ActionError, toActionFailure, type ActionResult } from "@/lib/errors";
+import { assertRateLimit } from "@/lib/rate-limit";
+import {
+  canDeleteTask,
+  canFileTask,
+  canManageUnit,
+  canRescheduleTask,
+  canReviewTask,
+} from "@/lib/permissions";
 import {
   SubmitLogSchema,
   VerifyTaskSchema,
@@ -17,47 +26,40 @@ import {
   DayOfWeekEnum,
 } from "@/lib/validations";
 
-// Simple in-memory rate limiter per user session
-const rateLimitTracker = new Map<string, { count: number; resetAt: number }>();
+/*
+ * Every exported function in a "use server" file is a public HTTP endpoint,
+ * callable by anyone with any payload. So each action:
+ *   1. authenticates the caller (never trusts client-side role flags),
+ *   2. rate-limits per user,
+ *   3. validates input with Zod,
+ *   4. loads the target row and checks permissions against it,
+ *   5. returns only safe, generic error messages.
+ */
 
-function assertRateLimit(userId: string, limit = 25, windowMs = 60_000) {
-  const now = Date.now();
-  const entry = rateLimitTracker.get(userId);
-
-  if (!entry || now > entry.resetAt) {
-    rateLimitTracker.set(userId, { count: 1, resetAt: now + windowMs });
-    return;
+async function requireActor(): Promise<CurrentUserProfile> {
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new ActionError("Your session has expired. Please sign in again.");
   }
-
-  if (entry.count >= limit) {
-    throw new Error("Too many requests. Please pause before executing further commands.");
-  }
-
-  entry.count += 1;
+  return user;
 }
 
-async function getAuthenticatedUser() {
-  const supabase = await createClient();
-  const {
-    data: { user: authUser },
-  } = await supabase.auth.getUser();
-
-  if (!authUser?.email) {
-    return null;
-  }
-
-  const [dbUser] = await db
+async function loadTaskScope(taskId: string) {
+  const [task] = await db
     .select({
-      id: users.id,
-      email: users.email,
-      role: users.role,
-      unitId: users.unitId,
+      id: tasks.id,
+      unitId: tasks.unitId,
+      assignedToId: tasks.assignedToId,
+      status: tasks.status,
     })
-    .from(users)
-    .where(eq(users.email, authUser.email.toLowerCase()))
+    .from(tasks)
+    .where(eq(tasks.id, taskId))
     .limit(1);
 
-  return dbUser || null;
+  if (!task) {
+    throw new ActionError("Story record not found.");
+  }
+  return task;
 }
 
 function refreshAllTaskViews() {
@@ -66,14 +68,14 @@ function refreshAllTaskViews() {
   revalidatePath("/dashboard/schedule");
 }
 
-// 1. Fetch tasks for a selected day (Any authenticated user)
+// 1. Fetch tasks for a selected day (any authenticated user)
 export async function getDayTasks(day: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun") {
   try {
     const validDay = DayOfWeekEnum.parse(day);
-    const user = await getAuthenticatedUser();
+    const user = await getCurrentUser();
     if (!user) return [];
 
-    const records = await db
+    return await db
       .select({
         id: tasks.id,
         title: tasks.title,
@@ -83,57 +85,36 @@ export async function getDayTasks(day: "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "
         status: tasks.status,
         loggedSummary: tasks.loggedSummary,
         loggedAt: tasks.loggedAt,
+        unitId: tasks.unitId,
         unitName: units.name,
+        assignedToId: tasks.assignedToId,
         assigneeName: users.name,
-        assigneeEmail: users.email,
       })
       .from(tasks)
       .innerJoin(units, eq(tasks.unitId, units.id))
       .leftJoin(users, eq(tasks.assignedToId, users.id))
       .where(eq(tasks.dayOfWeek, validDay))
       .orderBy(desc(tasks.createdAt));
-
-    return records;
   } catch (error) {
-    console.error("Failed to query tasks for day:", day, error);
+    console.error("[getDayTasks]", error);
     return [];
   }
 }
 
-// 2. Submit daily work filing (Sanitized via Zod & Assignee Role Guard)
-export async function submitDailyLog(rawInput: unknown) {
+// 2. Submit proof of work for a task
+export async function submitDailyLog(rawInput: unknown): Promise<ActionResult> {
   try {
-    const user = await getAuthenticatedUser();
-    if (!user) {
-      return { success: false, message: "Unauthorized. Please sign in." };
-    }
-
-    assertRateLimit(user.id, 15, 60_000);
+    const user = await requireActor();
+    await assertRateLimit(`action:${user.id}`, 60, 60);
     const input = SubmitLogSchema.parse(rawInput);
 
-    const [existingTask] = await db
-      .select({
-        id: tasks.id,
-        assignedToId: tasks.assignedToId,
-      })
-      .from(tasks)
-      .where(eq(tasks.id, input.taskId))
-      .limit(1);
-
-    if (!existingTask) {
-      return { success: false, message: "Story record not found." };
-    }
-
-    // Role check: MEMBER can only submit proof for their assigned story
-    if (
-      user.role === "MEMBER" &&
-      existingTask.assignedToId &&
-      existingTask.assignedToId !== user.id
-    ) {
-      return {
-        success: false,
-        message: "Forbidden: You may only file proof for your designated stories.",
-      };
+    const task = await loadTaskScope(input.taskId);
+    if (!canFileTask(user, task)) {
+      throw new ActionError(
+        task.status === "COMPLETED"
+          ? "This story has already been signed off and is locked."
+          : "You may only file proof for stories assigned to you or your desk."
+      );
     }
 
     await db
@@ -142,37 +123,34 @@ export async function submitDailyLog(rawInput: unknown) {
         loggedSummary: input.loggedSummary,
         loggedAt: new Date(),
         status: "AWAITING_REVIEW",
+        verifiedById: null,
+        verifiedAt: null,
+        updatedAt: new Date(),
       })
       .where(eq(tasks.id, input.taskId));
 
     refreshAllTaskViews();
     return { success: true };
-  } catch (error: unknown) {
-    console.error("Failed to submit daily log:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to submit log.",
-    };
+  } catch (error) {
+    return toActionFailure(error, "submitDailyLog");
   }
 }
 
-// 3. Editorial Lead Desk Verification (RBAC: UNIT_LEAD or ADMIN ONLY)
-export async function verifyTaskAction(rawInput: unknown) {
+// 3. Editorial verification (desk leads for their desk, admins for all)
+export async function verifyTaskAction(rawInput: unknown): Promise<ActionResult> {
   try {
-    const user = await getAuthenticatedUser();
-    if (!user) {
-      return { success: false, message: "Unauthorized: Session expired." };
-    }
-
-    if (user.role !== "UNIT_LEAD" && user.role !== "ADMIN") {
-      return {
-        success: false,
-        message: "Forbidden: Only Desk Leads and Admins can seal or flag packages.",
-      };
-    }
-
-    assertRateLimit(user.id, 30, 60_000);
+    const user = await requireActor();
+    await assertRateLimit(`action:${user.id}`, 60, 60);
     const input = VerifyTaskSchema.parse(rawInput);
+
+    const task = await loadTaskScope(input.taskId);
+    if (!canReviewTask(user, task)) {
+      throw new ActionError(
+        task.status === "PENDING"
+          ? "Nothing has been filed for this story yet."
+          : "Only the desk lead for this story, or an admin, can review it."
+      );
+    }
 
     await db
       .update(tasks)
@@ -180,37 +158,48 @@ export async function verifyTaskAction(rawInput: unknown) {
         status: input.approved ? "COMPLETED" : "FLAGGED",
         verifiedById: user.id,
         verifiedAt: new Date(),
+        updatedAt: new Date(),
       })
       .where(eq(tasks.id, input.taskId));
 
     refreshAllTaskViews();
     return { success: true };
-  } catch (error: unknown) {
-    console.error("Verification action failed:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Verification failed.",
-    };
+  } catch (error) {
+    return toActionFailure(error, "verifyTaskAction");
   }
 }
 
-// 4. Schedule & Assign News Package (ADMIN or UNIT_LEAD)
-export async function createAssignedTask(rawInput: unknown) {
+async function assertAssigneeExists(assignedToId: string | null | undefined) {
+  if (!assignedToId) return;
+  const [assignee] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, assignedToId))
+    .limit(1);
+  if (!assignee) {
+    throw new ActionError("The selected staff member does not exist.");
+  }
+}
+
+async function assertUnitExists(unitId: string) {
+  const [unit] = await db.select({ id: units.id }).from(units).where(eq(units.id, unitId)).limit(1);
+  if (!unit) {
+    throw new ActionError("The selected desk does not exist.");
+  }
+}
+
+// 4. Schedule & assign a story
+export async function createAssignedTask(rawInput: unknown): Promise<ActionResult> {
   try {
-    const user = await getAuthenticatedUser();
-    if (!user) {
-      return { success: false, message: "Unauthorized. Please log in." };
-    }
-
-    if (user.role !== "UNIT_LEAD" && user.role !== "ADMIN") {
-      return {
-        success: false,
-        message: "Forbidden: You do not have permission to assign packages.",
-      };
-    }
-
-    assertRateLimit(user.id, 20, 60_000);
+    const user = await requireActor();
+    await assertRateLimit(`action:${user.id}`, 60, 60);
     const input = CreateTaskSchema.parse(rawInput);
+
+    if (!canManageUnit(user, input.unitId)) {
+      throw new ActionError("You can only schedule stories for your own desk.");
+    }
+    await assertUnitExists(input.unitId);
+    await assertAssigneeExists(input.assignedToId);
 
     await db.insert(tasks).values({
       title: input.title,
@@ -223,73 +212,54 @@ export async function createAssignedTask(rawInput: unknown) {
 
     refreshAllTaskViews();
     return { success: true };
-  } catch (error: unknown) {
-    console.error("Failed to create assigned task:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to schedule story.",
-    };
+  } catch (error) {
+    return toActionFailure(error, "createAssignedTask");
   }
 }
 
-// 5. Update Task Details (CRUD: Update)
-export async function updateTask(rawInput: unknown) {
+// 5. Update story details
+export async function updateTask(rawInput: unknown): Promise<ActionResult> {
   try {
-    const user = await getAuthenticatedUser();
-    if (!user) {
-      return { success: false, message: "Unauthorized: Please log in." };
-    }
-
-    if (user.role !== "UNIT_LEAD" && user.role !== "ADMIN") {
-      return {
-        success: false,
-        message: "Forbidden: You do not have permission to modify rundown records.",
-      };
-    }
-
-    assertRateLimit(user.id, 30, 60_000);
+    const user = await requireActor();
+    await assertRateLimit(`action:${user.id}`, 60, 60);
     const input = UpdateTaskSchema.parse(rawInput);
+
+    const task = await loadTaskScope(input.taskId);
+    // Must be allowed to manage the story where it is now AND where it is moving to.
+    if (!canManageUnit(user, task.unitId) || (input.unitId && !canManageUnit(user, input.unitId))) {
+      throw new ActionError("You can only edit stories on your own desk.");
+    }
+    if (input.unitId) await assertUnitExists(input.unitId);
+    await assertAssigneeExists(input.assignedToId);
 
     const updatePayload: Partial<typeof tasks.$inferInsert> = {
       title: input.title,
       description: input.description ?? null,
+      updatedAt: new Date(),
     };
-
     if (input.dayOfWeek) updatePayload.dayOfWeek = input.dayOfWeek;
     if (input.unitId) updatePayload.unitId = input.unitId;
-    if (input.assignedToId !== undefined) {
-      updatePayload.assignedToId = input.assignedToId ?? null;
-    }
+    if (input.assignedToId !== undefined) updatePayload.assignedToId = input.assignedToId ?? null;
 
     await db.update(tasks).set(updatePayload).where(eq(tasks.id, input.taskId));
 
     refreshAllTaskViews();
     return { success: true };
-  } catch (error: unknown) {
-    console.error("Failed to update task:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to update story.",
-    };
+  } catch (error) {
+    return toActionFailure(error, "updateTask");
   }
 }
 
 export const updateTaskAction = updateTask;
 
-// 6. Delete Task (CRUD: Delete with Role Guard)
-export async function deleteTask(rawInput: unknown) {
+// 6. Delete a story (admins only)
+export async function deleteTask(rawInput: unknown): Promise<ActionResult> {
   try {
-    const user = await getAuthenticatedUser();
-    if (!user) {
-      return { success: false, message: "Unauthorized. Please log in." };
+    const user = await requireActor();
+    if (!canDeleteTask(user)) {
+      throw new ActionError("Only managing editors can remove stories from the rundown.");
     }
-
-    if (user.role !== "ADMIN") {
-      return {
-        success: false,
-        message: "Forbidden: Only Managing Editors can purge stories from the rundown.",
-      };
-    }
+    await assertRateLimit(`action:${user.id}`, 60, 60);
 
     const payload = typeof rawInput === "string" ? { taskId: rawInput } : rawInput;
     const input = DeleteTaskSchema.parse(payload);
@@ -298,78 +268,56 @@ export async function deleteTask(rawInput: unknown) {
 
     refreshAllTaskViews();
     return { success: true };
-  } catch (error: unknown) {
-    console.error("Failed to delete task:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to delete story.",
-    };
+  } catch (error) {
+    return toActionFailure(error, "deleteTask");
   }
 }
 
 export const deleteTaskAction = deleteTask;
 
-// 7. Drag-and-drop reschedule action by day enum (ADMIN only)
-export async function rescheduleTaskAction(rawInput: unknown) {
+// 7. Reschedule to a different weekday (admins only)
+export async function rescheduleTaskAction(rawInput: unknown): Promise<ActionResult> {
   try {
-    const user = await getAuthenticatedUser();
-    if (!user || user.role !== "ADMIN") {
-      return {
-        success: false,
-        message: "Forbidden: Only Managing Editors can reschedule broadcast packages.",
-      };
+    const user = await requireActor();
+    if (!canRescheduleTask(user)) {
+      throw new ActionError("Only managing editors can reschedule broadcast packages.");
     }
-
+    await assertRateLimit(`action:${user.id}`, 60, 60);
     const input = RescheduleTaskSchema.parse(rawInput);
 
     await db
       .update(tasks)
-      .set({ dayOfWeek: input.targetDay })
+      .set({ dayOfWeek: input.targetDay, updatedAt: new Date() })
       .where(eq(tasks.id, input.taskId));
 
     refreshAllTaskViews();
     return { success: true };
-  } catch (error: unknown) {
-    console.error("Failed to reschedule task:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to reschedule task.",
-    };
+  } catch (error) {
+    return toActionFailure(error, "rescheduleTaskAction");
   }
 }
 
-// 8. Exact Date Drag-and-Drop Reschedule Action (ADMIN only)
-export async function rescheduleTaskToDateAction(rawInput: unknown) {
+// 8. Reschedule to an exact calendar date (admins only)
+export async function rescheduleTaskToDateAction(rawInput: unknown): Promise<ActionResult> {
   try {
-    const user = await getAuthenticatedUser();
-    if (!user || user.role !== "ADMIN") {
-      return {
-        success: false,
-        message: "Forbidden: Only Managing Editors can reschedule broadcast packages.",
-      };
+    const user = await requireActor();
+    if (!canRescheduleTask(user)) {
+      throw new ActionError("Only managing editors can reschedule broadcast packages.");
     }
-
+    await assertRateLimit(`action:${user.id}`, 60, 60);
     const input = RescheduleTaskToDateSchema.parse(rawInput);
 
-    const dateObj = new Date(input.targetDate);
     const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-    const dayOfWeek = dayNames[dateObj.getUTCDay()];
+    const dayOfWeek = dayNames[new Date(`${input.targetDate}T00:00:00Z`).getUTCDay()];
 
     await db
       .update(tasks)
-      .set({
-        scheduledFor: input.targetDate,
-        dayOfWeek,
-      })
+      .set({ scheduledFor: input.targetDate, dayOfWeek, updatedAt: new Date() })
       .where(eq(tasks.id, input.taskId));
 
     refreshAllTaskViews();
     return { success: true };
-  } catch (error: unknown) {
-    console.error("Failed to reschedule task to date:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to reschedule task.",
-    };
+  } catch (error) {
+    return toActionFailure(error, "rescheduleTaskToDateAction");
   }
 }

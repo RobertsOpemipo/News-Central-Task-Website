@@ -1,6 +1,6 @@
 import React from "react";
 import { Sidebar } from "@/components/layout/Sidebar";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 export default async function DashboardLayout({
@@ -8,7 +8,7 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const user = await getCurrentUser();
+  const user = await requireUser();
 
   return (
     <div className="flex flex-col lg:flex-row min-h-screen bg-slate-50 antialiased font-sans text-slate-900">

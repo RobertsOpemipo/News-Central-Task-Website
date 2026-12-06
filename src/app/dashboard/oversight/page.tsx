@@ -1,12 +1,11 @@
 import { db } from "@/db";
 import { tasks, units, users } from "@/db/schema";
 import { eq, desc } from "drizzle-orm";
-import { getCurrentUser } from "@/lib/auth";
+import { requireUser } from "@/lib/auth";
 import { OversightTable, type TaskRecord } from "@/app/dashboard/OversightTable";
 
 export default async function OversightPage() {
-  const currentUser = await getCurrentUser();
-  const isAdmin = currentUser?.role === "ADMIN";
+  const currentUser = await requireUser();
 
   const allRecords: TaskRecord[] = await db
     .select({
@@ -17,6 +16,7 @@ export default async function OversightPage() {
       status: tasks.status,
       loggedSummary: tasks.loggedSummary,
       loggedAt: tasks.loggedAt,
+      unitId: tasks.unitId,
       unitName: units.name,
       assigneeName: users.name,
     })
@@ -36,7 +36,10 @@ export default async function OversightPage() {
         </p>
       </div>
 
-      <OversightTable tasks={allRecords} isAdmin={isAdmin} />
+      <OversightTable
+        tasks={allRecords}
+        viewer={{ id: currentUser.id, role: currentUser.role, unitId: currentUser.unitId }}
+      />
     </div>
   );
 }
