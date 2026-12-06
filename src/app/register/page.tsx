@@ -7,17 +7,24 @@ import { Radio, Lock, Mail, User, Loader2, ArrowRight, Shield } from "lucide-rea
 
 export default function RegisterPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMsg(null);
-    const formData = new FormData(e.currentTarget);
+    setSuccessMsg(null);
+    const form = e.currentTarget;
+    const formData = new FormData(form);
 
     startTransition(async () => {
       const res = await register(formData);
-      if (res && !res.success) {
+      if (!res) return;
+      if (!res.success) {
         setErrorMsg(res.message);
+      } else if (res.message) {
+        setSuccessMsg(res.message);
+        form.reset();
       }
     });
   };
@@ -38,8 +45,13 @@ export default function RegisterPage() {
         </div>
 
         <div className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-xs space-y-4">
+          {successMsg && (
+            <div role="status" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl">
+              {successMsg}
+            </div>
+          )}
           {errorMsg && (
-            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl">
+            <div role="alert" className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl">
               {errorMsg}
             </div>
           )}
@@ -70,6 +82,7 @@ export default function RegisterPage() {
                 <input
                   name="email"
                   type="email"
+                  autoComplete="email"
                   required
                   placeholder="maya.lin@newshour.internal"
                   className="w-full text-xs rounded-xl border border-slate-200 pl-9 p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none"
@@ -87,36 +100,18 @@ export default function RegisterPage() {
                   name="password"
                   type="password"
                   required
-                  minLength={6}
-                  placeholder="At least 6 characters"
+                  minLength={8}
+                  maxLength={72}
+                  autoComplete="new-password"
+                  placeholder="At least 8 characters"
                   className="w-full text-xs rounded-xl border border-slate-200 pl-9 p-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-slate-700 block mb-1">
-                  Role
-                </label>
-                <select
-                  name="role"
-                  className="w-full text-xs rounded-xl border border-slate-200 p-2.5 bg-white focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                >
-                  <option value="MEMBER">Staff Correspondent</option>
-                  <option value="UNIT_LEAD">Desk Lead / Editor</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-slate-700 block mb-1">
-                  Access Level
-                </label>
-                <div className="h-10 rounded-xl bg-slate-50 border border-slate-200 flex items-center px-3 gap-1.5 text-xs text-slate-500 font-mono">
-                  <Shield className="w-3.5 h-3.5 text-blue-600" />
-                  <span>Standard</span>
-                </div>
-              </div>
+            <div className="min-h-10 py-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center px-3 gap-1.5 text-[11px] text-slate-500">
+              <Shield className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+              <span>New accounts join as Staff Correspondents. A managing editor assigns desks and roles.</span>
             </div>
 
             <button

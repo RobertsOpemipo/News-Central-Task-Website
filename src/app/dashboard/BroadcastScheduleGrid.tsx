@@ -167,11 +167,19 @@ const [selectedDateStr, setSelectedDateStr] = useState<string>(todayISO);
     const movedId = draggedTaskId;
     setDraggedTaskId(null);
 
+    const previousDate = sourceTask.scheduledFor;
     startTransition(async () => {
-      await rescheduleTaskToDateAction({
+      const res = await rescheduleTaskToDateAction({
         taskId: movedId,
         targetDate: targetDateStr,
       });
+      if (!res.success) {
+        // Roll back the optimistic move and tell the user why.
+        setTasksList((prev) =>
+          prev.map((t) => (t.id === movedId ? { ...t, scheduledFor: previousDate } : t))
+        );
+        window.alert(res.message);
+      }
     });
   };
 

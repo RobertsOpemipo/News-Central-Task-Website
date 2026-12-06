@@ -3,6 +3,7 @@
 import React, { useState, useTransition, useMemo } from "react";
 import { verifyTaskAction } from "@/app/actions/tasks";
 import { StatusBadge, type StatusType } from "@/components/ui/Badge";
+import { canReviewTask, type Actor } from "@/lib/permissions";
 import {
   Check,
   Flag,
@@ -25,16 +26,18 @@ export interface TaskRecord {
   status: StatusType;
   loggedSummary: string | null;
   loggedAt: Date | null;
+  unitId: string;
   unitName: string;
   assigneeName: string | null;
 }
 
 export interface OversightTableProps {
   tasks: TaskRecord[];
-  isAdmin?: boolean;
+  viewer: Actor;
 }
 
-export function OversightTable({ tasks, isAdmin = false }: OversightTableProps) {
+export function OversightTable({ tasks, viewer }: OversightTableProps) {
+  const [actionError, setActionError] = useState<string | null>(null);
   const [filter, setFilter] = useState<string>("ALL");
   const [deskFilter, setDeskFilter] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -50,8 +53,10 @@ export function OversightTable({ tasks, isAdmin = false }: OversightTableProps) 
 
   const handleVerify = (taskId: string, approved: boolean) => {
     setLoadingId(taskId);
+    setActionError(null);
     startTransition(async () => {
-      await verifyTaskAction({ taskId, approved });
+      const res = await verifyTaskAction({ taskId, approved });
+      if (!res.success) setActionError(res.message);
       setLoadingId(null);
     });
   };
@@ -111,6 +116,11 @@ export function OversightTable({ tasks, isAdmin = false }: OversightTableProps) 
 
   return (
     <div className="space-y-4">
+      {actionError && (
+        <div role="alert" className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl">
+          {actionError}
+        </div>
+      )}
       {/* Control Bar: Status Tabs, Beat Filter & Live Search */}
       <div className="bg-white p-3.5 sm:p-4 rounded-3xl border border-slate-200/90 shadow-sm space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -160,26 +170,24 @@ export function OversightTable({ tasks, isAdmin = false }: OversightTableProps) 
               <Filter className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
 
-            {isAdmin && (
-              <div className="relative w-full sm:w-64">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => handleSearchChange(e.target.value)}
-                  placeholder="Search headline, desk, anchor..."
-                  className="w-full text-xs rounded-xl border border-slate-200 pl-8 pr-8 py-2 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-sans"
-                />
-                {searchQuery && (
-                  <button
-                    onClick={() => handleSearchChange("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-mono"
-                  >
-                    ✕
-                  </button>
-                )}
-              </div>
-            )}
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => handleSearchChange(e.target.value)}
+                placeholder="Search headline, desk, anchor..."
+                className="w-full text-xs rounded-xl border border-slate-200 pl-8 pr-8 py-2 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all font-sans"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => handleSearchChange("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 text-xs font-mono"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -227,6 +235,7 @@ export function OversightTable({ tasks, isAdmin = false }: OversightTableProps) 
                 </span>
               </div>
 
+              {canReviewTask(viewer, task) && (
               <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
                 <button
                   disabled={isPending && loadingId === task.id}
@@ -245,6 +254,7 @@ export function OversightTable({ tasks, isAdmin = false }: OversightTableProps) 
                   <span>Flag Rewrite</span>
                 </button>
               </div>
+              )}
             </div>
           ))
         )}
@@ -290,6 +300,7 @@ export function OversightTable({ tasks, isAdmin = false }: OversightTableProps) 
                     <StatusBadge status={task.status} />
                   </td>
                   <td className="py-3.5 px-4 text-right">
+                    {canReviewTask(viewer, task) ? (
                     <div className="inline-flex items-center gap-1.5">
                       <button
                         disabled={isPending && loadingId === task.id}
@@ -310,6 +321,9 @@ export function OversightTable({ tasks, isAdmin = false }: OversightTableProps) 
                         <span>Flag</span>
                       </button>
                     </div>
+                    ) : (
+                      <span className="text-[11px] text-slate-400 font-mono">—</span>
+                    )}
                   </td>
                 </tr>
               ))
