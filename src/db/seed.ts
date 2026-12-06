@@ -1,148 +1,86 @@
+/**
+ * npm run db:seed
+ *
+ * Creates the demo desks, staff, and stories. If SUPABASE_SERVICE_ROLE_KEY and
+ * DEMO_PASSWORD are set, it also creates (or updates) the matching Supabase Auth
+ * accounts with confirmed emails, so the one-click demo logins work.
+ *
+ * Safe to re-run: it never deletes real (non-demo) users, but it DOES replace
+ * every task with the demo set.
+ */
+import * as dotenv from "dotenv";
+dotenv.config({ path: ".env.local" });
+
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import * as dotenv from "dotenv";
+import { createClient } from "@supabase/supabase-js";
 import * as schema from "./schema";
-import { units, users, tasks } from "./schema";
+import { resetDemoData } from "./demo-data";
+import { DEMO_ACCOUNTS } from "../lib/demo";
 
-dotenv.config({ path: ".env.local" });
-const client = postgres(process.env.DATABASE_URL!, { max: 1 });
-const db = drizzle(client, { schema });
+async function ensureDemoAuthUsers(): Promise<Record<string, string>> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const password = process.env.DEMO_PASSWORD;
 
-async function runSeed() {
-  console.log("📰 Repopulating newsroom database with extensive records...");
+  if (!url || !serviceKey || !password) {
+    console.log(
+      "ℹ️  Skipping Supabase Auth demo accounts (set NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY and DEMO_PASSWORD to create them)."
+    );
+    return {};
+  }
 
-  await db.delete(tasks);
-  await db.delete(users);
-  await db.delete(units);
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 
-  const [breakingDesk, investigativeDesk, broadcastDesk, digitalDesk] = await db
-    .insert(units)
-    .values([
-      { name: "Breaking & Wire Desk" },
-      { name: "Investigative & Metro" },
-      { name: "Broadcast & Control Room" },
-      { name: "Digital & Social Distribution" },
-    ])
-    .returning();
+  const existing = new Map<string, string>();
+  for (let page = 1; ; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+    if (error) throw error;
+    for (const u of data.users) if (u.email) existing.set(u.email.toLowerCase(), u.id);
+    if (data.users.length < 1000) break;
+  }
 
-  const [elena, marcus, amara, david] = await db
-    .insert(users)
-    .values([
-      { name: "Elena Rostova", email: "elena.editor@newshour.internal", role: "ADMIN", unitId: breakingDesk.id },
-      { name: "Marcus Vance", email: "marcus.desk@newshour.internal", role: "UNIT_LEAD", unitId: broadcastDesk.id },
-      { name: "Amara Kalu", email: "amara.reporter@newshour.internal", role: "MEMBER", unitId: investigativeDesk.id },
-      { name: "David Okafor", email: "david.social@newshour.internal", role: "MEMBER", unitId: digitalDesk.id },
-    ])
-    .returning();
-
-  await db.insert(tasks).values([
-    // Sunday
-    {
-      title: "Weekend overnight AP/Reuters international wire review",
-      description: "Synthesize geopolitical briefings and isolate 3 prime leads for the 6:00 AM bulletin.",
-      dayOfWeek: "Sun",
-      unitId: breakingDesk.id,
-      assignedToId: amara.id,
-      status: "COMPLETED",
-      loggedSummary: "Compiled 3-page summary. Top story: Pacific trade accord finalized.",
-      loggedAt: new Date(Date.now() - 3600 * 1000 * 4),
-    },
-    {
-      title: "Produce weekend top-5 video recap package for social feeds",
-      description: "Assemble high-engagement cuts with captions for YouTube Shorts and TikTok.",
-      dayOfWeek: "Sun",
-      unitId: digitalDesk.id,
-      assignedToId: david.id,
-      status: "AWAITING_REVIEW",
-      loggedSummary: "Exported 5 vertical clips at 1080x1920. Captions burned in.",
-      loggedAt: new Date(Date.now() - 1800 * 1000),
-    },
-    {
-      title: "PCR switchboard comms check with remote bureaus in Paris and Nairobi",
-      description: "Test direct talkback loops on redundant IP links prior to live segment.",
-      dayOfWeek: "Sun",
-      unitId: broadcastDesk.id,
-      assignedToId: marcus.id,
-      status: "PENDING",
-    },
-
-    // Monday
-    {
-      title: "Verify Central Bank rate hike press brief with official ministry quote",
-      description: "Cross-check raw quote with Ministry brief and provide lower-third inflation graphics.",
-      dayOfWeek: "Mon",
-      unitId: breakingDesk.id,
-      assignedToId: amara.id,
-      status: "COMPLETED",
-      loggedSummary: "Verified quotes with spokesperson. Graphic sent to studio switchboard.",
-      loggedAt: new Date(),
-    },
-    {
-      title: "Prime evening telecast rundown lock and anchor prompter sync",
-      description: "Ensure all telecast package durations tally within the 58-minute slot window.",
-      dayOfWeek: "Mon",
-      unitId: broadcastDesk.id,
-      assignedToId: marcus.id,
-      status: "AWAITING_REVIEW",
-      loggedSummary: "Prompter synced. Rundown duration locked at 57:45.",
-      loggedAt: new Date(),
-    },
-    {
-      title: "Investigative report: Port customs manifest audit",
-      description: "Interview freight forwarding union representatives on persistent container backlog.",
-      dayOfWeek: "Mon",
-      unitId: investigativeDesk.id,
-      assignedToId: amara.id,
-      status: "PENDING",
-    },
-
-    // Tuesday
-    {
-      title: "Legal counsel signoff: Financial audit whistleblower excerpt",
-      description: "Obtain formal clearance on anonymous audio pitch before publishing exclusive report.",
-      dayOfWeek: "Tue",
-      unitId: investigativeDesk.id,
-      assignedToId: amara.id,
-      status: "PENDING",
-    },
-    {
-      title: "Studio robotic pedestal camera recalibration",
-      description: "Adjust tracking marks for anchor desk marks 1 through 3.",
-      dayOfWeek: "Tue",
-      unitId: broadcastDesk.id,
-      assignedToId: marcus.id,
-      status: "PENDING",
-    },
-
-    // Wednesday through Friday
-    {
-      title: "Midweek inflation infographic dispatch for web portal",
-      description: "Publish interactive chart comparing domestic food price indices.",
-      dayOfWeek: "Wed",
-      unitId: digitalDesk.id,
-      assignedToId: david.id,
-      status: "PENDING",
-    },
-    {
-      title: "Municipal infrastructure deep dive: Metro transit delays",
-      description: "Review commuter ridership metrics following recent tariff adjustments.",
-      dayOfWeek: "Thu",
-      unitId: investigativeDesk.id,
-      assignedToId: amara.id,
-      status: "PENDING",
-    },
-    {
-      title: "Weekly documentary master reel ingest and LTO archive backup",
-      description: "Transfer 4K broadcast footage to cold storage tape drive.",
-      dayOfWeek: "Fri",
-      unitId: broadcastDesk.id,
-      assignedToId: marcus.id,
-      status: "PENDING",
-    },
-  ]);
-
-  console.log("✨ Seed populated with multiple desks, users, and tasks!");
-  await client.end();
+  const ids: Record<string, string> = {};
+  for (const account of DEMO_ACCOUNTS) {
+    const id = existing.get(account.email);
+    if (id) {
+      const { error } = await admin.auth.admin.updateUserById(id, { password, email_confirm: true });
+      if (error) throw error;
+      ids[account.email] = id;
+    } else {
+      const { data, error } = await admin.auth.admin.createUser({
+        email: account.email,
+        password,
+        email_confirm: true,
+        user_metadata: { name: account.name },
+      });
+      if (error) throw error;
+      ids[account.email] = data.user.id;
+    }
+  }
+  console.log(`🔐 Demo auth accounts ready: ${Object.keys(ids).length}`);
+  return ids;
 }
 
-runSeed();
+async function main() {
+  if (!process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL is missing from .env.local");
+  }
+
+  const client = postgres(process.env.DATABASE_URL, { max: 1, prepare: false });
+  const db = drizzle(client, { schema });
+
+  try {
+    console.log("📰 Seeding demo newsroom...");
+    const authIds = await ensureDemoAuthUsers();
+    await resetDemoData(db, authIds);
+    console.log("✨ Demo desks, staff and stories are in place.");
+  } finally {
+    await client.end();
+  }
+}
+
+main().catch((error) => {
+  console.error("❌ Seed failed:", error);
+  process.exit(1);
+});
